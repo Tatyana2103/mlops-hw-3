@@ -1,0 +1,82 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - nimbusdesk-agent_db:/var/lib/postgresql/data
+      - ./nimbus/storage/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  domain:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: uvicorn nimbus.api.domain:app --host 0.0.0.0 --port 8100
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      DOMAIN_INTERNAL_SECRET: ${DOMAIN_INTERNAL_SECRET}
+      FAULT_LOST_WRITE_ONCE: ${FAULT_LOST_WRITE_ONCE:-0}
+      TOKEN_ALICE: ${TOKEN_ALICE}
+      TOKEN_ANTON: ${TOKEN_ANTON}
+      TOKEN_OLGA: ${TOKEN_OLGA}
+      TOKEN_BORIS: ${TOKEN_BORIS}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8100:8100"
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: uvicorn nimbus.api.agent:app --host 0.0.0.0 --port 8000
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      DOMAIN_URL: ${DOMAIN_URL}
+      DOMAIN_INTERNAL_SECRET: ${DOMAIN_INTERNAL_SECRET}
+      LLM_BASE_URL: ${LLM_BASE_URL}
+      LLM_API_KEY: ${LLM_API_KEY}
+      LLM_MODEL: ${LLM_MODEL}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL}
+      EMBEDDING_DIM: ${EMBEDDING_DIM}
+      CONFIG: ${CONFIG:-baseline}
+      TOKEN_ALICE: ${TOKEN_ALICE}
+      TOKEN_ANTON: ${TOKEN_ANTON}
+      TOKEN_OLGA: ${TOKEN_OLGA}
+      TOKEN_BORIS: ${TOKEN_BORIS}
+      FAULT_STALE_VECTOR_MEMORY: ${FAULT_STALE_VECTOR_MEMORY:-0}
+    volumes:
+      - ./data:/app/data:ro
+      - ./results:/app/results
+    depends_on:
+      db:
+        condition: service_healthy
+      domain:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  nimbusdesk-agent_db:

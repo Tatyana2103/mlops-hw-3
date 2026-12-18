@@ -1,0 +1,3 @@
+config_version: baseline
+retrieval:
+  rerank_weight: 0.0

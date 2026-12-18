@@ -1,0 +1,3 @@
+config_version: candidate
+retrieval:
+  rerank_weight: 0.3         # словарное совпадение при переранжировании

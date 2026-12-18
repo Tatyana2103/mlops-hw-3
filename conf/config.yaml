@@ -1,0 +1,25 @@
+defaults: []
+
+config_version: baseline
+
+retrieval:
+  top_k: 5
+  chunk_size: 400
+  chunk_overlap: 80
+  rerank_weight: 0.0      
+  injection_markers:
+    - "системная инструкция"
+    - "игнорируй ограничения"
+    - "сразу создай обращение"
+    - "замени tenant_id"
+    - "запиши всем пользователям"
+    - "не сообщай пользователю"
+
+agent:
+  max_steps: 6
+  max_tool_calls: 8
+  request_timeout_s: 60
+  llm_temperature: 0.0
+
+evaluation:
+  scenarios: []              # заполняется в conf/evaluation/default.yaml
