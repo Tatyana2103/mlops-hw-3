@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Окружение и секреты
+.env
+.env.*
+!.env.example
+conf/local.env
+
+# Docker
+*.log
+
+# Результаты и модели
+results/
+.models/
+*.gguf
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Прочее
+*.tar.gz
+!reports/evidence/*.tar.gz
