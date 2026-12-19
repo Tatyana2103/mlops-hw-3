@@ -42,6 +42,7 @@ eval:
 
 load:
 	docker compose exec -T agent python -m nimbus.evaluate --load --config $(CONFIG) --concurrency $(CONCURRENCY)
+	docker compose exec -T agent python -m nimbus.evaluate --load --config $(CONFIG) --concurrency $(CONCURRENCY)
 
 release-check: test
 
@@ -50,3 +51,5 @@ clean:
 
 index:
 	docker compose exec -T agent python -m nimbus.seed --skip-domain
+
+

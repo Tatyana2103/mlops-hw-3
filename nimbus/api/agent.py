@@ -5,6 +5,8 @@ import asyncio
 import json
 import os
 import uuid
+import re
+import time
 from typing import Annotated, AsyncIterator
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -67,43 +69,74 @@ def health():
 
 @app.post("/chat")
 async def chat_endpoint(payload: ChatIn, user_id: str = Depends(current_user)):
-    """Потоковый ответ через SSE. События: start, text, proposal, finish, error."""
     request_id = str(uuid.uuid4())
 
     async def event_stream() -> AsyncIterator[str]:
-        yield _sse("start", {"request_id": request_id})
-
-        # запускаем синхронный агент в потоке, чтобы не блокировать event loop
-        loop = asyncio.get_running_loop()
+        cancelled = False
         try:
-            result = await loop.run_in_executor(
-                None, run_agent, user_id, payload.dialog_id, payload.message
-            )
-        except Exception as e:  # noqa: BLE001
-            yield _sse("error", {"error": f"{type(e).__name__}: {e}"})
-            yield _sse("finish", {"state": "error"})
-            return
+            yield _sse("start", {"request_id": request_id})
+            started = time.monotonic()
+            first_text_ms: int | None = None
 
-        # отдаём текст (одним куском; можно разбить на фрагменты)
-        if result.text:
-            yield _sse("text", {"text": result.text})
+            loop = asyncio.get_running_loop()
+            try:
+                result = await loop.run_in_executor(
+                    None, run_agent, user_id, payload.dialog_id, payload.message, None, request_id
+                )
+            except Exception as e:  # noqa: BLE001
+                yield _sse("error", {"error": f"{type(e).__name__}: {e}"})
+                yield _sse("finish", {"state": "error"})
+                return
 
-        # источники
-        if result.sources:
-            yield _sse("sources", {"sources": result.sources})
+            # фрагментируем текст по предложениям
+            if result.text:
+                parts = re.split(r"(?<=[.!?])\s+", result.text)
+                for part in parts:
+                    if not part.strip():
+                        continue
+                    if first_text_ms is None:
+                        first_text_ms = int((time.monotonic() - started) * 1000)
+                    yield _sse("text", {"text": part + " "})
+                    await asyncio.sleep(0)
 
-        # предложение обращения
-        if result.proposal_id:
-            yield _sse("proposal", {"proposal_id": result.proposal_id})
+            if result.sources:
+                yield _sse("sources", {"sources": result.sources})
+            if result.proposal_id:
+                yield _sse("proposal", {"proposal_id": result.proposal_id})
 
-        yield _sse("finish", {
-            "request_id": result.request_id,
-            "state": result.state,
-            "duration_ms": result.duration_ms,
-        })
+            # записываем ttft_ms
+            if first_text_ms is not None:
+                try:
+                    with connect() as conn, conn.cursor() as cur:
+                        cur.execute(
+                            "UPDATE agent_requests SET ttft_ms = %s WHERE request_id = %s",
+                            (first_text_ms, request_id),
+                        )
+                    conn.commit()
+                except Exception:  # noqa: BLE001
+                    pass
+
+            yield _sse("finish", {
+                "request_id": result.request_id,
+                "state": result.state,
+                "ttft_ms": first_text_ms,
+                "duration_ms": result.duration_ms,
+            })
+        except asyncio.CancelledError:
+            cancelled = True
+            try:
+                with connect() as conn, conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE agent_requests SET state = 'cancelled', finished_at = now() WHERE request_id = %s",
+                        (request_id,),
+                    )
+                conn.commit()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
+
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
-
 
 def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"

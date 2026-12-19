@@ -4,11 +4,13 @@ WORKDIR /app
 
 RUN pip install --no-cache-dir uv
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev
+RUN uv sync --locked --extra dev
 
 COPY nimbus ./nimbus
 COPY conf ./conf
 COPY prompts ./prompts
+COPY tests ./tests
+
 
 ENV PYTHONPATH=/app
 ENV PATH="/app/.venv/bin:${PATH}"

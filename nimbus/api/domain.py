@@ -130,6 +130,11 @@ def get_service_status(service_id: str, user_id: str = Depends(current_user)):
             incident_id=row[3], description=row[4],
         )
 
+@app.post("/faults/lost-write-once")
+def set_fault(enabled: bool):
+    os.environ["FAULT_LOST_WRITE_ONCE"] = "1" if enabled else "0"
+    return {"enabled": enabled}
+
 
 def ident_region(tenant_id: str) -> str:
     with connect(autocommit=True) as conn, conn.cursor() as cur:

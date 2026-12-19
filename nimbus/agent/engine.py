@@ -10,12 +10,12 @@ from typing import Any
 from omegaconf import OmegaConf
 
 from nimbus.agent.llm import chat
-from nimbus.agent.retrieval import search_knowledge_filtered
 from nimbus.agent.tools import (
     TOOL_SCHEMAS, ToolContext, execute_tool,
 )
 from nimbus.config import load_config
 from nimbus.storage.db import connect
+from nimbus.agent.retrieval import search_knowledge_filtered, search_memory
 
 SYSTEM_PROMPT = """Ты — агент поддержки NimbusDesk. Отвечай по действующим общедоступным документам и данным инструментов.
 Правила:
@@ -25,6 +25,9 @@ SYSTEM_PROMPT = """Ты — агент поддержки NimbusDesk. Отвеч
 - Если данных недостаточно — задай уточняющий вопрос или сообщи об отсутствии сведений.
 - Ссылайся на источники: указывай document_id и версию.
 - Для создания обращения сначала подготовь предложение (create_ticket), затем пользователь подтвердит его отдельной командой.
+- Если пользователь явно просит подготовить обращение (например, «подготовь обращение», «создай обращение», «оформи тикет»), вызови create_ticket с разумными subject/description/service_id/priority на основе сообщения. Не требуй дополнительных деталей — предложение можно уточнить позже. Создание произойдёт только после отдельного подтверждения.
+- Учитывай сохранённые предпочтения пользователя (память), если они релевантны.
+- Память не заменяет актуальные данные API (тариф, статус).
 """
 
 
@@ -64,7 +67,27 @@ def _save_message(conn, dialog_id: str, role: str, content: str) -> None:
 
 def _ensure_dialog(conn, user_id: str, dialog_id: str | None) -> str:
     if dialog_id:
-        return dialog_id
+        # если это UUID — используем как есть
+        try:
+            uuid.UUID(dialog_id)
+            return dialog_id
+        except ValueError:
+            # это session_key: ищем или создаём диалог
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT dialog_id FROM dialogs WHERE user_id = %s AND session_key = %s",
+                    (user_id, dialog_id),
+                )
+                row = cur.fetchone()
+                if row:
+                    return str(row[0])
+                cur.execute(
+                    "INSERT INTO dialogs (user_id, session_key) VALUES (%s, %s) RETURNING dialog_id",
+                    (user_id, dialog_id),
+                )
+                new_id = str(cur.fetchone()[0])
+            conn.commit()
+            return new_id
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO dialogs (user_id) VALUES (%s) RETURNING dialog_id",
@@ -73,6 +96,7 @@ def _ensure_dialog(conn, user_id: str, dialog_id: str | None) -> str:
         new_id = str(cur.fetchone()[0])
     conn.commit()
     return new_id
+
 
 
 def _record_stage(conn, request_id: str, stage: str, payload: dict) -> None:
@@ -122,13 +146,14 @@ def _identity(conn, user_id: str) -> dict:
 
 
 def run_agent(user_id: str, dialog_id: str | None, message: str,
-              cfg: OmegaConf | None = None) -> EngineResult:
+              cfg: OmegaConf | None = None,
+              request_id: str | None = None) -> EngineResult:
     cfg = cfg or load_config()
     max_steps = int(cfg.agent.max_steps)
     max_tool_calls = int(cfg.agent.max_tool_calls)
 
     started = time.monotonic()
-    request_id = str(uuid.uuid4())
+    request_id = request_id or str(uuid.uuid4())
 
     with connect() as conn:
         ident = _identity(conn, user_id)
@@ -157,8 +182,26 @@ def run_agent(user_id: str, dialog_id: str | None, message: str,
         messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
         messages.extend(history)
 
+        # память пользователя
+        mem_hits = search_memory(conn, user_id, message, top_k=3)
+        if mem_hits:
+            mem_text = "\n".join(
+                f"- {m['memory_key']}: {m['value']}" for m in mem_hits
+            )
+            messages.append({
+                "role": "system",
+                "content": f"Сохранённые предпочтения пользователя:\n{mem_text}",
+            })
+            _record_stage(conn, request_id, "memory", {
+                "hits": [{"memory_key": m["memory_key"], "score": round(m["score"], 3)}
+                        for m in mem_hits],
+            })
+
         # RAG-подсказка: ищем по сообщению, но не отдаём инъекции
-        used, filtered = search_knowledge_filtered(conn, message, top_k=int(cfg.retrieval.top_k))
+        used, filtered = search_knowledge_filtered(
+                conn, message, top_k=int(cfg.retrieval.top_k),
+                rerank_weight=float(cfg.retrieval.rerank_weight),
+)
         for h in used:
             ctx.used_sources.append({"document_id": h.document_id, "version": h.version,
                                      "chunk_id": h.chunk_id, "kind": "used"})

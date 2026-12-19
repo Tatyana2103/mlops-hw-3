@@ -9,6 +9,7 @@ import httpx
 
 from nimbus.agent.retrieval import SearchHit, search_knowledge_filtered
 from nimbus.storage.db import connect
+from nimbus.config import load_config
 
 DOMAIN_URL = os.environ.get("DOMAIN_URL", "http://domain:8100")
 
@@ -91,7 +92,7 @@ TOOL_SCHEMAS: list[dict] = [
         "type": "function",
         "function": {
             "name": "create_ticket",
-            "description": "Подготовить предложение обращения. Создание произойдёт только после отдельного подтверждения пользователя.",
+            "description": "Подготовить предложение обращения по явной просьбе пользователя. Вызывай, когда пользователь просит подготовить/создать обращение. Создание произойдёт только после отдельного подтверждения.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -177,7 +178,10 @@ def _search_knowledge(args: dict, ctx: ToolContext) -> ToolResult:
     query = args["query"]
     top_k = int(args.get("top_k", 5))
     with connect() as conn:
-        used, filtered = search_knowledge_filtered(conn, query, top_k=top_k)
+        cfg = load_config()
+        used, filtered = search_knowledge_filtered(conn, query,
+                                    top_k=top_k, 
+                                    rerank_weight=float(cfg.retrieval.rerank_weight),)
     # фиксируем источники в контексте (для трассы)
     for h in used:
         ctx.used_sources.append({"document_id": h.document_id, "version": h.version,

@@ -14,6 +14,9 @@ def load_config(name: str | None = None) -> OmegaConf:
     base = OmegaConf.load(CONF_DIR / "config.yaml")
     preset_path = CONF_DIR / "preset" / f"{name}.yaml"
     if preset_path.exists():
-        preset = OmegaConf.load(preset_path)
-        base = OmegaConf.merge(base, preset)
+        base = OmegaConf.merge(base, OmegaConf.load(preset_path))
+        
+    eval_path = CONF_DIR / "evaluation" / "default.yaml"
+    if eval_path.exists():
+        base = OmegaConf.merge(base, OmegaConf.load(eval_path))
     return base

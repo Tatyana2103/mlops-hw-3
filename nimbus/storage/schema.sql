@@ -108,7 +108,9 @@ CREATE INDEX IF NOT EXISTS memory_index_embedding_idx
 CREATE TABLE IF NOT EXISTS dialogs (
     dialog_id  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id    text NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
+    session_key text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (user_id, session_key)
 );
 
 CREATE TABLE IF NOT EXISTS messages (
